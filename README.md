@@ -1,5 +1,7 @@
 # 小而美截图 · Little Capture
 
+[English](README.en.md)
+
 **轻巧、丝滑的 Windows 截图工具。** 按下快捷键就能框选，松手即可标注，画完一键复制、保存或置顶。
 
 [下载最新版 Little Capture](https://github.com/JC021231/little-capture/releases/latest/download/Little-Capture.exe) · [查看版本记录](https://github.com/JC021231/little-capture/releases)
