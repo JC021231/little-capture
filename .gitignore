@@ -1,0 +1,8 @@
+# Local build and test output
+*.exe
+*.pdb
+/test-results/
+
+# Local screenshot output and unused icon drafts
+/截图/
+/design/cover-icon-v*.png
