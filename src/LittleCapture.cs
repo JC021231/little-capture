@@ -11,8 +11,8 @@ using System.Xml.Serialization;
 
 [assembly: System.Reflection.AssemblyTitle(LittleCapture.Program.AppName)]
 [assembly: System.Reflection.AssemblyProduct(LittleCapture.Program.AppName)]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 namespace LittleCapture
 {
@@ -90,7 +90,6 @@ namespace LittleCapture
     {
         public uint Modifiers = 3;
         public int Key = (int)Keys.A;
-        public string Folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "截图");
         public static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LittleCapture", "settings.xml");
         public static Settings Load()
         {
@@ -157,7 +156,7 @@ namespace LittleCapture
     {
         private Settings settings = Settings.Load();
         private NotifyIcon tray;
-        private TextBox shortcut, folder;
+        private TextBox shortcut;
         private Label settingsFeedback;
         private uint pendingMods;
         private int pendingKey;
@@ -171,7 +170,7 @@ namespace LittleCapture
         internal Home(bool startHidden)
         {
             trayStart = startHidden;
-            Text = Program.AppName; ClientSize = new Size(560, 378);
+            Text = Program.AppName; ClientSize = new Size(560, 254);
             FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.None; Font = new Font("Microsoft YaHei UI", 17f, FontStyle.Regular, GraphicsUnit.Pixel);
             BackColor = Color.FromArgb(247, 244, 237);
@@ -192,23 +191,9 @@ namespace LittleCapture
             settingsFeedback = Theme.Label("点击输入框后按下新组合键", 148, 163, 388, 22, 9, Theme.Muted, false);
             Controls.Add(settingsFeedback);
 
-            Controls.Add(Theme.Label("截图保存位置", 24, 200, 116, 24, 10, Theme.Ink, false));
-            folder = new TextBox {
-                Location = new Point(148, 195), Size = new Size(388, 44), Multiline = true, WordWrap = true,
-                ScrollBars = ScrollBars.Vertical, ReadOnly = true, BackColor = Color.White, AccessibleName = "截图保存位置"
-            };
-            Controls.Add(folder);
-            Controls.Add(Theme.Button("选择文件夹", 148, 247, 116, false, delegate {
-                using (var dialog = new FolderBrowserDialog { Description = "选择截图保存文件夹", SelectedPath = folder.Text, ShowNewFolderButton = true })
-                    if (dialog.ShowDialog(this) == DialogResult.OK) folder.Text = dialog.SelectedPath;
-            }));
-            Controls.Add(Theme.Button("打开文件夹", 276, 247, 116, false, delegate {
-                try { Directory.CreateDirectory(folder.Text); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder.Text) { UseShellExecute = true }); }
-                catch (Exception ex) { ShowError("无法打开文件夹", ex); }
-            }));
-            Controls.Add(new Panel { Location = new Point(24, 303), Size = new Size(512, 1), BackColor = Theme.Line });
-            Controls.Add(Theme.Button("退出程序", 24, 318, 108, false, delegate { Quit(); }));
-            Controls.Add(Theme.Button("保存设置", 408, 318, 128, true, delegate { SaveSettings(); }));
+            Controls.Add(new Panel { Location = new Point(24, 189), Size = new Size(512, 1), BackColor = Theme.Line });
+            Controls.Add(Theme.Button("退出程序", 24, 202, 108, false, delegate { Quit(); }));
+            Controls.Add(Theme.Button("保存设置", 408, 202, 128, true, delegate { SaveSettings(); }));
 
             var menu = new ContextMenuStrip();
             menu.Items.Add("开始截图", null, delegate { StartCapture(); });
@@ -226,7 +211,7 @@ namespace LittleCapture
             };
             FormClosing += delegate(object s, FormClosingEventArgs e) { if (!exiting) { e.Cancel = true; Hide(); } };
         }
-        private void RefreshSettings() { shortcut.Text = Settings.Hotkey(pendingMods, pendingKey); folder.Text = settings.Folder; }
+        private void RefreshSettings() { shortcut.Text = Settings.Hotkey(pendingMods, pendingKey); }
         private void SetSettingsFeedback(string text, bool error = false)
         {
             settingsFeedback.Text = text;
@@ -248,8 +233,8 @@ namespace LittleCapture
             Native.UnregisterHotKey(Handle, 1);
             if (!Register(pendingMods, pendingKey)) { registered = Register(settings.Modifiers, settings.Key); SetSettingsFeedback("快捷键已被占用，请换一个组合键。", true); return; }
             registered = true;
-            var next = new Settings { Key = pendingKey, Modifiers = pendingMods, Folder = folder.Text };
-            try { Directory.CreateDirectory(next.Folder); next.Save(); settings = next; RefreshSettings(); SetSettingsFeedback("设置已保存。"); }
+            var next = new Settings { Key = pendingKey, Modifiers = pendingMods };
+            try { next.Save(); settings = next; RefreshSettings(); SetSettingsFeedback("设置已保存。"); }
             catch (Exception ex) { Native.UnregisterHotKey(Handle, 1); registered = Register(settings.Modifiers, settings.Key); ShowError("设置保存失败", ex); }
         }
         protected override void WndProc(ref Message m)
@@ -280,7 +265,8 @@ namespace LittleCapture
             {
                 var annotations = entry.OpenAnnotations();
                 Rectangle desktop = Screen.FromControl(historyWindow).WorkingArea;
-                OpenOverlay(entry.OpenOriginal(), desktop, true, annotations);
+                int rotation = entry.OpenRotation();
+                OpenOverlay(entry.OpenOriginal(), desktop, true, annotations, rotation: rotation);
             }
             catch (Exception ex) { ShowHistory(); ShowError("无法打开历史截图", ex); }
         }
@@ -304,13 +290,13 @@ namespace LittleCapture
             }; delay.Start();
         }
 
-        private void OpenOverlay(Bitmap image, Rectangle desktop, bool returnToHistory, List<Mark> annotations = null, PinnedCapture pin = null)
+        private void OpenOverlay(Bitmap image, Rectangle desktop, bool returnToHistory, List<Mark> annotations = null, PinnedCapture pin = null, int rotation = 0)
         {
             try
             {
-                overlay = new CaptureOverlay(image, desktop, settings.Folder, Notify, ShowPinnedCapture, captureHistory);
+                overlay = new CaptureOverlay(image, desktop, Notify, ShowPinnedCapture, captureHistory);
                 if (pin != null) overlay.EditPin(pin, annotations);
-                else if (annotations != null) overlay.RestoreHistory(annotations);
+                else if (annotations != null) overlay.RestoreHistory(annotations, rotation);
                 overlay.FormClosed += delegate {
                     overlay = null;
                     capturing = false;
@@ -386,7 +372,7 @@ namespace LittleCapture
 
         internal event EventHandler EditRequested;
 
-        internal PinnedCapture(Bitmap capture, Rectangle selection, List<HistoryAnnotation> marks = null, Bitmap composite = null)
+        internal PinnedCapture(Bitmap capture, Rectangle selection, List<HistoryAnnotation> marks = null, Bitmap composite = null, int rotation = 0)
         {
             Text = "截图置顶";
             Icon = Program.AppIcon;
@@ -401,20 +387,28 @@ namespace LittleCapture
             original = capture;
             image = composite ?? capture;
             annotations = marks ?? new List<HistoryAnnotation>();
+            Rotation = rotation;
 
-            Rectangle area = Screen.FromRectangle(selection).WorkingArea;
-            int padding = Art.PinFrameWidth * 2;
-            Size displaySize = FitImage(capture.Size, new Size(
-                Math.Min(selection.Width, area.Width - padding),
-                Math.Min(selection.Height, area.Height - padding)));
-            MinimumSize = new Size(Math.Min(48, displaySize.Width) + padding, Math.Min(32, displaySize.Height) + padding);
-            ClientSize = displaySize + new Size(padding, padding);
-            Location = new Point(
-                Math.Max(area.Left, Math.Min(selection.X - Art.PinFrameWidth, area.Right - Width)),
-                Math.Max(area.Top, Math.Min(selection.Y - Art.PinFrameWidth, area.Bottom - Height)));
+            LayoutImage(selection);
             menu = new ContextMenuStrip();
             menu.Items.Add("重新编辑", null, delegate { RequestEdit(); });
             menu.Items.Add("关闭截图", null, delegate { Close(); });
+        }
+
+        private void LayoutImage(Rectangle selection)
+        {
+            Rectangle area = Screen.FromRectangle(selection).WorkingArea;
+            int padding = Art.PinFrameWidth * 2;
+            Size displaySize = FitImage(image.Size, new Size(
+                Math.Min(selection.Width, area.Width - padding),
+                Math.Min(selection.Height, area.Height - padding)));
+            MinimumSize = new Size(Math.Min(48, displaySize.Width) + padding, Math.Min(32, displaySize.Height) + padding);
+            Size windowSize = displaySize + new Size(padding, padding);
+            if (IsHandleCreated) Size = windowSize;
+            else ClientSize = windowSize;
+            Location = new Point(
+                Math.Max(area.Left, Math.Min(selection.X - Art.PinFrameWidth, area.Right - Width)),
+                Math.Max(area.Top, Math.Min(selection.Y - Art.PinFrameWidth, area.Bottom - Height)));
         }
 
         private Rectangle ImageBounds
@@ -429,15 +423,20 @@ namespace LittleCapture
         }
 
         internal Rectangle ImageScreenBounds { get { return RectangleToScreen(ImageBounds); } }
+        internal int Rotation { get; private set; }
         internal Bitmap OpenOriginal() { return (Bitmap)original.Clone(); }
         internal List<Mark> OpenAnnotations() { return annotations.ConvertAll(mark => mark.Restore()); }
 
-        internal void UpdateAnnotations(List<Mark> marks, Bitmap composite)
+        internal void UpdateAnnotations(List<Mark> marks, Bitmap composite, int rotation)
         {
+            Rectangle view = ImageScreenBounds;
             annotations = marks.ConvertAll(mark => new HistoryAnnotation(mark, Point.Empty));
             ReleaseResizePreview();
             if (image != original) image.Dispose();
             image = composite;
+            if ((Rotation % 2) != (rotation % 2))
+                LayoutImage(new Rectangle(view.Location, new Size(view.Height, view.Width)));
+            Rotation = rotation;
             Invalidate();
         }
 
@@ -551,7 +550,7 @@ namespace LittleCapture
             int padding = Art.PinFrameWidth * 2;
             int requestedWidth = start.Width - padding + (fromLeft ? resizeStartCursor.X - cursor.X : cursor.X - resizeStartCursor.X);
             int requestedHeight = start.Height - padding + (fromTop ? resizeStartCursor.Y - cursor.Y : cursor.Y - resizeStartCursor.Y);
-            double sourceWidth = original.Width, sourceHeight = original.Height;
+            double sourceWidth = image.Width, sourceHeight = image.Height;
             // Project onto the image's aspect ratio from the start of the drag to avoid per-frame drift.
             double scale = (requestedWidth * sourceWidth + requestedHeight * sourceHeight)
                 / (sourceWidth * sourceWidth + sourceHeight * sourceHeight);
@@ -605,13 +604,26 @@ namespace LittleCapture
         internal string Text;
         internal const int DefaultTextSize = 24;
         internal int TextSize = DefaultTextSize;
+        internal int TextRotation;
         internal float Width;
         internal static Font CreateTextFont(int size) { return new Font("Microsoft YaHei UI", size, FontStyle.Bold, GraphicsUnit.Pixel); }
 
         internal RectangleF Bounds(Graphics graphics)
         {
             if (Tool == Tool.Text)
-                using (var font = CreateTextFont(TextSize)) return new RectangleF(Start, graphics.MeasureString(Text, font, PointF.Empty, StringFormat.GenericTypographic));
+            {
+                using (var font = CreateTextFont(TextSize))
+                {
+                    SizeF size = graphics.MeasureString(Text, font, PointF.Empty, StringFormat.GenericTypographic);
+                    switch (TextRotation)
+                    {
+                        case 1: return new RectangleF(Start.X - size.Height, Start.Y, size.Height, size.Width);
+                        case 2: return new RectangleF(Start.X - size.Width, Start.Y - size.Height, size.Width, size.Height);
+                        case 3: return new RectangleF(Start.X, Start.Y - size.Width, size.Height, size.Width);
+                        default: return new RectangleF(Start, size);
+                    }
+                }
+            }
 
             RectangleF bounds = CaptureOverlay.Normalize(Start, End);
             if (Tool == Tool.Pen)
@@ -670,7 +682,16 @@ namespace LittleCapture
                 else if (Tool == Tool.Ellipse && r.Width > 0 && r.Height > 0) g.DrawEllipse(p, r);
                 else if (Tool == Tool.Arrow && Start != End) { using (var cap = new AdjustableArrowCap(4, 5)) { p.CustomEndCap = cap; g.DrawLine(p, Start, End); } }
                 else if (Tool == Tool.Pen) { if (Points.Count > 1) g.DrawLines(p, Points.ToArray()); else using (var brush = new SolidBrush(Color)) g.FillEllipse(brush, Start.X, Start.Y, Width, Width); }
-                else if (Tool == Tool.Text && !String.IsNullOrEmpty(Text)) using (var font = CreateTextFont(TextSize)) using (var brush = new SolidBrush(Color)) g.DrawString(Text, font, brush, Start, StringFormat.GenericTypographic);
+                else if (Tool == Tool.Text && !String.IsNullOrEmpty(Text))
+                {
+                    var state = g.Save();
+                    g.TranslateTransform(Start.X, Start.Y);
+                    g.RotateTransform(TextRotation * 90);
+                    using (var font = CreateTextFont(TextSize))
+                    using (var brush = new SolidBrush(Color))
+                        g.DrawString(Text, font, brush, PointF.Empty, StringFormat.GenericTypographic);
+                    g.Restore(state);
+                }
             }
         }
     }
@@ -681,15 +702,15 @@ namespace LittleCapture
         private readonly Bitmap screen;
         private Bitmap shadedScreen;
         private BufferedGraphicsContext canvasBuffer;
-        private readonly string folder;
+        private readonly Func<IWin32Window, string> chooseSavePath;
         private readonly Action<string> notify;
         private readonly Action<PinnedCapture> showPin;
         private readonly CaptureHistory captureHistory;
         private readonly List<Mark> marks = new List<Mark>();
         private readonly Stack<Action> history = new Stack<Action>();
         private Rectangle selection;
-        private Point imageOffset;
-        private float imageScaleX = 1f, imageScaleY = 1f;
+        private Rectangle imageView, compactView, compactArea;
+        private int rotation, compactRotation;
         private bool compact, active;
         private PinnedCapture editedPin;
         private Point anchor;
@@ -712,11 +733,13 @@ namespace LittleCapture
         private readonly Dictionary<Tool, Button> toolButtons = new Dictionary<Tool, Button>();
         private ToolTip tips = new ToolTip();
 
-        internal CaptureOverlay(Bitmap image, Rectangle desktop, string saveFolder, Action<string> callback, Action<PinnedCapture> showPin, CaptureHistory captureHistory = null)
+        internal CaptureOverlay(Bitmap image, Rectangle desktop, Action<string> callback, Action<PinnedCapture> showPin,
+            CaptureHistory captureHistory = null, Func<IWin32Window, string> chooseSavePath = null)
         {
-            screen = image; folder = saveFolder; notify = callback;
+            screen = image; notify = callback;
             this.showPin = showPin;
             this.captureHistory = captureHistory;
+            this.chooseSavePath = chooseSavePath ?? ShowSaveDialog;
             Text = Program.AppName + " · 框选与标注"; AutoScaleMode = AutoScaleMode.None;
             Icon = Program.AppIcon;
             FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; Bounds = desktop;
@@ -742,14 +765,16 @@ namespace LittleCapture
             Native.DisableWindowTransitions(Handle);
         }
 
-        internal void RestoreHistory(List<Mark> annotations)
+        internal void RestoreHistory(List<Mark> annotations, int savedRotation = 0)
         {
+            rotation = savedRotation;
             Rectangle area = Bounds;
+            Size imageSize = OrientedSize(screen.Size, rotation);
             int padding = Art.PinFrameWidth * 2;
             int height = area.Height - padding;
-            if (screen.Height + padding + toolbar.Height + 6 > area.Height)
+            if (imageSize.Height + padding + toolbar.Height + 6 > area.Height)
                 height = Math.Max(1, height - toolbar.Height - 6);
-            Size size = PinnedCapture.FitImage(screen.Size, new Size(Math.Min(screen.Width, area.Width - padding), Math.Min(screen.Height, height)));
+            Size size = PinnedCapture.FitImage(imageSize, new Size(Math.Min(imageSize.Width, area.Width - padding), Math.Min(imageSize.Height, height)));
             var view = new Rectangle(new Point(area.Left + (area.Width - size.Width) / 2,
                 area.Top + (area.Height - size.Height - toolbar.Height - 6) / 2), size);
             OpenCompactEditor(annotations, view, area);
@@ -758,6 +783,7 @@ namespace LittleCapture
         internal void EditPin(PinnedCapture pin, List<Mark> annotations)
         {
             editedPin = pin;
+            rotation = pin.Rotation;
             Rectangle view = pin.ImageScreenBounds;
             pinButton.Text = "完成";
             pinButton.GlyphName = "check";
@@ -771,12 +797,20 @@ namespace LittleCapture
             DoubleBuffered = true;
             Text = Program.AppName + " · 编辑截图";
             reselectButton.Hide();
-            imageScaleX = (float)view.Width / screen.Width;
-            imageScaleY = (float)view.Height / screen.Height;
+            compactView = view;
+            compactArea = area;
+            compactRotation = rotation;
             selection = new Rectangle(Point.Empty, screen.Size);
             marks.AddRange(annotations);
             editing = true;
+            PositionCompactEditor();
+            SetTool(Tool.Select);
+        }
 
+        private void PositionCompactEditor()
+        {
+            Rectangle area = compactArea;
+            Rectangle view = compactView;
             Rectangle frame = Rectangle.Inflate(view, Art.PinFrameWidth, Art.PinFrameWidth);
             const int gap = 6;
             var tools = new Rectangle(
@@ -793,19 +827,23 @@ namespace LittleCapture
                 }
             }
 
+            if (rotation % 2 != compactRotation % 2)
+            {
+                view = FitRotatedView(compactView, area, tools, gap, Art.PinFrameWidth);
+                frame = Rectangle.Inflate(view, Art.PinFrameWidth, Art.PinFrameWidth);
+            }
             Bounds = Rectangle.Union(frame, tools);
-            imageOffset = new Point(view.Left - Left, view.Top - Top);
+            imageView = new Rectangle(view.Left - Left, view.Top - Top, view.Width, view.Height);
             toolbar.Location = new Point(tools.Left - Left, tools.Top - Top);
             toolbar.Show();
             toolbar.BringToFront();
             UpdateCompactRegion();
-            SetTool(Tool.Select);
         }
 
         private void UpdateCompactRegion()
         {
             if (!compact) return;
-            var region = new Region(Rectangle.Inflate(ViewBounds(selection), Art.PinFrameWidth, Art.PinFrameWidth));
+            var region = new Region(Rectangle.Inflate(SelectionView, Art.PinFrameWidth, Art.PinFrameWidth));
             using (var shape = Art.Round(toolbar.Bounds, 18)) region.Union(shape);
             if (textInput != null) region.Union(textInput.Bounds);
             Region previous = Region;
@@ -813,29 +851,99 @@ namespace LittleCapture
             if (previous != null) previous.Dispose();
         }
 
-        private Point ViewPoint(Point point)
+        private Rectangle SelectionView { get { return compact || rotation % 2 != 0 ? imageView : selection; } }
+
+        private static Size OrientedSize(Size size, int quarterTurns)
         {
-            return new Point(imageOffset.X + (int)Math.Round(point.X * imageScaleX),
-                imageOffset.Y + (int)Math.Round(point.Y * imageScaleY));
+            return quarterTurns % 2 == 0 ? size : new Size(size.Height, size.Width);
         }
 
-        private Rectangle ViewBounds(Rectangle bounds)
+        private static Rectangle FitView(Rectangle anchor, Rectangle area, Size size, int padding)
         {
-            return new Rectangle(ViewPoint(bounds.Location), new Size(
-                Math.Max(1, (int)Math.Round(bounds.Width * imageScaleX)),
-                Math.Max(1, (int)Math.Round(bounds.Height * imageScaleY))));
+            area.Inflate(-padding, -padding);
+            size = PinnedCapture.FitImage(size, new Size(Math.Min(size.Width, area.Width), Math.Min(size.Height, area.Height)));
+            int x = anchor.Left + (anchor.Width - size.Width) / 2;
+            int y = anchor.Top + (anchor.Height - size.Height) / 2;
+            return new Rectangle(Math.Max(area.Left, Math.Min(x, area.Right - size.Width)),
+                Math.Max(area.Top, Math.Min(y, area.Bottom - size.Height)), size.Width, size.Height);
+        }
+
+        private static Rectangle FitRotatedView(Rectangle anchor, Rectangle area, Rectangle tools, int gap, int padding)
+        {
+            var size = new Size(anchor.Height, anchor.Width);
+            Rectangle view = FitView(anchor, area, size, padding);
+            Rectangle reserved = Rectangle.Inflate(tools, gap, gap);
+            if (!reserved.IntersectsWith(Rectangle.Inflate(view, padding, padding))) return view;
+
+            reserved.Intersect(area);
+            var spaces = new[]
+            {
+                Rectangle.FromLTRB(area.Left, area.Top, area.Right, reserved.Top),
+                Rectangle.FromLTRB(area.Left, reserved.Bottom, area.Right, area.Bottom),
+                Rectangle.FromLTRB(area.Left, area.Top, reserved.Left, area.Bottom),
+                Rectangle.FromLTRB(reserved.Right, area.Top, area.Right, area.Bottom)
+            };
+            int largest = 0;
+            int nearest = Int32.MaxValue;
+            foreach (Rectangle space in spaces)
+            {
+                if (space.Width <= padding * 2 || space.Height <= padding * 2) continue;
+                Rectangle candidate = FitView(anchor, space, size, padding);
+                int pixels = candidate.Width * candidate.Height;
+                int distance = Math.Abs(candidate.Left + candidate.Right - anchor.Left - anchor.Right) +
+                    Math.Abs(candidate.Top + candidate.Bottom - anchor.Top - anchor.Bottom);
+                if (pixels < largest || (pixels == largest && distance >= nearest)) continue;
+                view = candidate;
+                largest = pixels;
+                nearest = distance;
+            }
+            return view;
+        }
+
+        private Matrix ImageToView()
+        {
+            Rectangle view = SelectionView;
+            var topLeft = new Point(view.Left, view.Top);
+            var topRight = new Point(view.Right, view.Top);
+            var bottomRight = new Point(view.Right, view.Bottom);
+            var bottomLeft = new Point(view.Left, view.Bottom);
+            // Map the source rectangle's top-left, top-right and bottom-left corners.
+            switch (rotation)
+            {
+                case 1: return new Matrix(selection, new[] { topRight, bottomRight, topLeft });
+                case 2: return new Matrix(selection, new[] { bottomRight, bottomLeft, topRight });
+                case 3: return new Matrix(selection, new[] { bottomLeft, topLeft, bottomRight });
+                default: return new Matrix(selection, new[] { topLeft, topRight, bottomLeft });
+            }
+        }
+
+        private Point ViewPoint(Point point)
+        {
+            if (!compact && rotation == 0) return point;
+            using (var transform = ImageToView())
+            {
+                var points = new[] { new PointF(point.X + .5f, point.Y + .5f) };
+                transform.TransformPoints(points);
+                return Point.Truncate(points[0]);
+            }
         }
 
         private Point ImagePoint(Point point)
         {
-            return new Point((int)Math.Floor((point.X - imageOffset.X) / (double)imageScaleX),
-                (int)Math.Floor((point.Y - imageOffset.Y) / (double)imageScaleY));
+            if (!compact && rotation == 0) return point;
+            using (var transform = ImageToView())
+            {
+                transform.Invert();
+                var points = new[] { new PointF(point.X + .5f, point.Y + .5f) };
+                transform.TransformPoints(points);
+                return new Point((int)Math.Floor(points[0].X), (int)Math.Floor(points[0].Y));
+            }
         }
 
         internal static Rectangle Normalize(Point a, Point b) { return Rectangle.FromLTRB(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y)); }
         private void BuildToolbar()
         {
-            toolbar = new SoftPanel { Size = new Size(704, 100), Visible = false, Cursor = Cursors.Default };
+            toolbar = new SoftPanel { Size = new Size(778, 100), Visible = false, Cursor = Cursors.Default };
             string[] labels = { "选择", "矩形", "椭圆", "箭头", "画笔", "文字" };
             string[] glyphs = { "select", "rectangle", "ellipse", "arrow", "pen", "text" };
             Tool[] tools = { Tool.Select, Tool.Rectangle, Tool.Ellipse, Tool.Arrow, Tool.Pen, Tool.Text };
@@ -847,14 +955,15 @@ namespace LittleCapture
                 tips.SetToolTip(b, t == Tool.Select ? "点选标注，拖动移动，Delete 删除" : labels[i] + "标注"); toolbar.Controls.Add(b); toolButtons[t] = b;
             }
             var undo = (SoftButton)Theme.Button("撤销", 452, 8, 70, false, delegate { Undo(); }); undo.GlyphName = "undo"; undo.Quiet = true; toolbar.Controls.Add(undo); tips.SetToolTip(undo, "撤销 · Ctrl + Z");
-            pinButton = (SoftButton)Theme.Button("钉住", 526, 8, 68, false, delegate { PinSelection(); }); pinButton.GlyphName = "pin"; toolbar.Controls.Add(pinButton); tips.SetToolTip(pinButton, "将当前截图置顶显示");
-            reselectButton = (SoftButton)Theme.Button("重新框选", 596, 8, 100, false, delegate { ResetSelection(); }); reselectButton.GlyphName = "capture"; reselectButton.Quiet = true; toolbar.Controls.Add(reselectButton);
+            var rotate = (SoftButton)Theme.Button("旋转", 526, 8, 70, false, delegate { RotateSelection(); }); rotate.GlyphName = "rotate"; rotate.Quiet = true; toolbar.Controls.Add(rotate); tips.SetToolTip(rotate, "顺时针旋转 90°");
+            pinButton = (SoftButton)Theme.Button("钉住", 600, 8, 68, false, delegate { PinSelection(); }); pinButton.GlyphName = "pin"; toolbar.Controls.Add(pinButton); tips.SetToolTip(pinButton, "将当前截图置顶显示");
+            reselectButton = (SoftButton)Theme.Button("重新框选", 670, 8, 100, false, delegate { ResetSelection(); }); reselectButton.GlyphName = "capture"; reselectButton.Quiet = true; toolbar.Controls.Add(reselectButton);
             Color[] colors = { ink, Color.FromArgb(191, 150, 60), Color.FromArgb(101, 137, 106), Color.FromArgb(95, 132, 169), Color.White, Color.FromArgb(49, 55, 51) };
             string[] colorNames = { "红色", "姜黄色", "鼠尾草绿", "雾蓝色", "白色", "炭灰色" };
             for (int i = 0; i < colors.Length; i++)
             {
-                Color c = colors[i]; var b = new ColorDot { Location = new Point(10 + i * 28, 61), Size = new Size(26, 26), Ink = c, Selected = i == 0, AccessibleName = "标注颜色 · " + colorNames[i] };
-                b.Click += delegate { CommitText(); ink = c; foreach (Control child in toolbar.Controls) { var dot = child as ColorDot; if (dot != null) { dot.Selected = dot.Ink == ink; dot.Invalidate(); } } Focus(); };
+                var b = new ColorDot { Location = new Point(10 + i * 28, 61), Size = new Size(26, 26), Ink = colors[i], AccessibleName = "标注颜色 · " + colorNames[i] };
+                b.Click += delegate { ChangeInk(b.Ink); };
                 tips.SetToolTip(b, colorNames[i]); toolbar.Controls.Add(b);
             }
             toolbar.Controls.Add(Theme.Label("字号", 179, 65, 42, 22, 10, Theme.Ink, false));
@@ -875,9 +984,9 @@ namespace LittleCapture
             editTextButton = (SoftButton)Theme.Button("编辑文字", 287, 54, 82, false, delegate { EditSelectedText(); });
             editTextButton.Quiet = true; toolbar.Controls.Add(editTextButton); tips.SetToolTip(editTextButton, "编辑选中的文字 · F2");
             deleteButton = (SoftButton)Theme.Button("删除", 374, 54, 72, false, delegate { DeleteSelected(); }); deleteButton.GlyphName = "delete"; deleteButton.Quiet = true; toolbar.Controls.Add(deleteButton); tips.SetToolTip(deleteButton, "删除选中的标注 · Delete");
-            var cancel = (SoftButton)Theme.Button("取消", 450, 54, 72, false, delegate { Close(); }); cancel.GlyphName = "close"; cancel.Quiet = true; toolbar.Controls.Add(cancel); tips.SetToolTip(cancel, "放弃截图 · Esc");
-            var save = (SoftButton)Theme.Button("保存", 526, 54, 72, false, delegate { Finish(true); }); save.GlyphName = "save"; toolbar.Controls.Add(save); tips.SetToolTip(save, "保存 PNG · Ctrl + S");
-            var copy = (SoftButton)Theme.Button("复制", 603, 54, 93, true, delegate { Finish(false); }); copy.GlyphName = "check"; toolbar.Controls.Add(copy); tips.SetToolTip(copy, "复制到剪贴板 · Enter / Ctrl + C");
+            var cancel = (SoftButton)Theme.Button("取消", 524, 54, 72, false, delegate { Close(); }); cancel.GlyphName = "close"; cancel.Quiet = true; toolbar.Controls.Add(cancel); tips.SetToolTip(cancel, "放弃截图 · Esc");
+            var save = (SoftButton)Theme.Button("保存", 600, 54, 72, false, delegate { Finish(true); }); save.GlyphName = "save"; toolbar.Controls.Add(save); tips.SetToolTip(save, "保存 PNG · Ctrl + S");
+            var copy = (SoftButton)Theme.Button("复制", 677, 54, 93, true, delegate { Finish(false); }); copy.GlyphName = "check"; toolbar.Controls.Add(copy); tips.SetToolTip(copy, "复制到剪贴板 · Enter / Ctrl + C");
             Controls.Add(toolbar); UpdateTools();
         }
         private void SetTool(Tool next)
@@ -895,6 +1004,16 @@ namespace LittleCapture
         {
             foreach (var item in toolButtons) ((SoftButton)item.Value).Selected = item.Key == tool;
             bool textSelected = selectedMark != null && selectedMark.Tool == Tool.Text;
+            Color color = textInput != null ? textInput.ForeColor : selectedMark != null ? selectedMark.Color : ink;
+            foreach (Control child in toolbar.Controls)
+            {
+                var dot = child as ColorDot;
+                if (dot == null) continue;
+                bool selected = dot.Ink.ToArgb() == color.ToArgb();
+                if (dot.Selected == selected) continue;
+                dot.Selected = selected;
+                dot.Invalidate();
+            }
             deleteButton.Enabled = selectedMark != null && textInput == null;
             editTextButton.Enabled = textSelected && textInput == null;
             fontSizeButton.Enabled = textInput != null || textSelected || tool == Tool.Text;
@@ -905,9 +1024,9 @@ namespace LittleCapture
         }
         private void PositionToolbar()
         {
-            Rectangle view = ViewBounds(selection);
-            Rectangle monitor = Screen.FromPoint(PointToScreen(new Point(view.Right - 1, view.Bottom - 1))).Bounds;
+            Rectangle monitor = Screen.FromPoint(PointToScreen(new Point(selection.Right - 1, selection.Bottom - 1))).Bounds;
             monitor.Offset(-Left, -Top);
+            Rectangle view = SelectionView;
             int x = Math.Max(monitor.Left + 8, Math.Min(view.Right - toolbar.Width, monitor.Right - toolbar.Width - 8));
             int y = view.Bottom + 12;
             if (y + toolbar.Height > monitor.Bottom - 8) y = view.Top - toolbar.Height - 12;
@@ -954,9 +1073,12 @@ namespace LittleCapture
             clip.Intersect(new Rectangle(Point.Empty, screen.Size));
             if (clip.Width == 0 || clip.Height == 0) return;
             g.DrawImage(shadedScreen, clip, clip, GraphicsUnit.Pixel);
-            Rectangle selected = Rectangle.Intersect(selection, clip);
-            if (selected.Width > 0 && selected.Height > 0)
-                g.DrawImage(screen, selected, selected, GraphicsUnit.Pixel);
+            if (rotation == 0)
+            {
+                Rectangle selected = Rectangle.Intersect(selection, clip);
+                if (selected.Width > 0 && selected.Height > 0)
+                    g.DrawImage(screen, selected, selected, GraphicsUnit.Pixel);
+            }
         }
 
         private void PaintCanvas(Graphics g, Rectangle clip)
@@ -964,16 +1086,15 @@ namespace LittleCapture
             if (!compact) PaintDesktop(g, clip);
             if (selection.Width > 0 && selection.Height > 0)
             {
-                Rectangle view = ViewBounds(selection);
-                if (compact)
-                {
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    Art.DrawPinFrame(g, view, active);
-                    g.DrawImage(screen, view, selection, GraphicsUnit.Pixel);
-                }
+                Rectangle view = SelectionView;
+                if (compact) Art.DrawPinFrame(g, view, active);
                 var state = g.Save();
-                g.TranslateTransform(imageOffset.X, imageOffset.Y);
-                g.ScaleTransform(imageScaleX, imageScaleY);
+                if (compact || rotation != 0)
+                {
+                    using (var transform = ImageToView()) g.MultiplyTransform(transform);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(screen, selection, selection, GraphicsUnit.Pixel);
+                }
                 g.SetClip(selection, CombineMode.Intersect);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 foreach (var mark in marks) if (mark != editingTextMark) mark.Draw(g);
@@ -992,7 +1113,8 @@ namespace LittleCapture
                 if (view.Width > 20 && view.Height > 20)
                     foreach (Point corner in new[] { view.Location, new Point(view.Right - 1, view.Top), new Point(view.Left, view.Bottom - 1), new Point(view.Right - 1, view.Bottom - 1) })
                         using (var pen = new Pen(Art.Sage, 1)) { g.FillEllipse(Brushes.White, corner.X - 3, corner.Y - 3, 6, 6); g.DrawEllipse(pen, corner.X - 3, corner.Y - 3, 6, 6); }
-                string size = selection.Width + " × " + selection.Height;
+                Size dimensions = OrientedSize(selection.Size, rotation);
+                string size = dimensions.Width + " × " + dimensions.Height;
                 using (var font = new Font("Segoe UI", 14, FontStyle.Regular, GraphicsUnit.Pixel))
                 {
                     Rectangle label = SelectionLabelBounds(view);
@@ -1175,14 +1297,13 @@ namespace LittleCapture
             editingTextMark = existing;
             textOrigin = point;
             draftTextSize = existing == null ? newTextSize : existing.TextSize;
-            Color textColor = existing == null ? ink : existing.Color;
             textInput = new TextBox
             {
                 Multiline = true, WordWrap = false, BorderStyle = BorderStyle.FixedSingle,
-                ForeColor = textColor, BackColor = textColor.GetBrightness() > .55f ? Theme.Ink : Color.White,
                 Font = CreatePreviewTextFont(draftTextSize), Text = existing == null ? "" : existing.Text,
                 AccessibleName = "截图标注文字"
             };
+            SetTextInputColor(existing == null ? ink : existing.Color);
             textInput.KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.KeyCode != Keys.Enter) return;
@@ -1201,7 +1322,8 @@ namespace LittleCapture
 
         private Font CreatePreviewTextFont(int size)
         {
-            return Mark.CreateTextFont(Math.Max(1, (int)Math.Round(size * imageScaleY)));
+            double scale = (double)SelectionView.Height / OrientedSize(selection.Size, rotation).Height;
+            return Mark.CreateTextFont(Math.Max(1, (int)Math.Round(size * scale)));
         }
 
         private void LayoutTextInput()
@@ -1210,7 +1332,7 @@ namespace LittleCapture
             Rectangle monitor = Screen.FromPoint(PointToScreen(origin)).Bounds;
             monitor.Offset(-Left, -Top);
             if (compact) monitor = Rectangle.Intersect(monitor, ClientRectangle);
-            int width = Math.Min(monitor.Width, Math.Max(260, Math.Min(520, ViewBounds(selection).Right - origin.X)));
+            int width = Math.Min(monitor.Width, Math.Max(260, Math.Min(520, SelectionView.Right - origin.X)));
             int height = Math.Min(monitor.Height, Math.Max(54, textInput.Font.Height + 12));
             int x = Math.Max(monitor.Left, Math.Min(origin.X, monitor.Right - width));
             int y = Math.Max(monitor.Top, Math.Min(origin.Y, monitor.Bottom - height));
@@ -1236,21 +1358,53 @@ namespace LittleCapture
                 textInput.Focus();
             }
             else if (selectedMark != null && selectedMark.Tool == Tool.Text)
-                ApplyText(selectedMark, selectedMark.Text, size);
+                ApplyText(selectedMark, selectedMark.Text, size, selectedMark.Color);
             else
                 newTextSize = size;
             UpdateTools();
             Invalidate();
         }
 
-        private void ApplyText(Mark mark, string value, int size)
+        private void SetTextInputColor(Color color)
         {
-            if (mark.Text == value && mark.TextSize == size) return;
+            textInput.ForeColor = color;
+            textInput.BackColor = color.GetBrightness() > .55f ? Theme.Ink : Color.White;
+        }
+
+        private void ChangeInk(Color color)
+        {
+            if (textInput != null)
+            {
+                if (editingTextMark == null) ink = color;
+                SetTextInputColor(color);
+                textInput.Focus();
+            }
+            else
+            {
+                if (selectedMark == null) ink = color;
+                else if (selectedMark.Color.ToArgb() != color.ToArgb())
+                {
+                    Mark mark = selectedMark;
+                    Color previousColor = mark.Color;
+                    history.Push(delegate { mark.Color = previousColor; });
+                    mark.Color = color;
+                }
+                Focus();
+            }
+            UpdateTools();
+            Invalidate();
+        }
+
+        private void ApplyText(Mark mark, string value, int size, Color color)
+        {
+            if (mark.Text == value && mark.TextSize == size && mark.Color.ToArgb() == color.ToArgb()) return;
             string previousText = mark.Text;
             int previousSize = mark.TextSize;
-            history.Push(delegate { mark.Text = previousText; mark.TextSize = previousSize; });
+            Color previousColor = mark.Color;
+            history.Push(delegate { mark.Text = previousText; mark.TextSize = previousSize; mark.Color = previousColor; });
             mark.Text = value;
             mark.TextSize = size;
+            mark.Color = color;
         }
 
         private void CommitText()
@@ -1259,8 +1413,9 @@ namespace LittleCapture
             string value = textInput.Text;
             if (!String.IsNullOrWhiteSpace(value))
             {
-                if (editingTextMark != null) ApplyText(editingTextMark, value, draftTextSize);
-                else AddMark(new Mark { Tool = Tool.Text, Start = textOrigin, Text = value, Color = ink, Width = 3, TextSize = draftTextSize });
+                if (editingTextMark != null) ApplyText(editingTextMark, value, draftTextSize, textInput.ForeColor);
+                else AddMark(new Mark { Tool = Tool.Text, Start = textOrigin, Text = value, Color = textInput.ForeColor, Width = 3,
+                    TextSize = draftTextSize, TextRotation = (4 - rotation) % 4 });
             }
             CloseTextInput();
             UpdateTools();
@@ -1289,6 +1444,30 @@ namespace LittleCapture
             Focus();
         }
 
+        private void RotateSelection()
+        {
+            if (!editing || finishing) return;
+            EndMove();
+            CommitText();
+            int previous = rotation;
+            SetRotation((rotation + 1) % 4);
+            history.Push(delegate { SetRotation(previous); });
+            Focus();
+        }
+
+        private void SetRotation(int next)
+        {
+            rotation = next;
+            if (compact) PositionCompactEditor();
+            else if (rotation % 2 != 0)
+            {
+                Rectangle area = Screen.FromPoint(PointToScreen(new Point(selection.Right - 1, selection.Bottom - 1))).Bounds;
+                area.Offset(-Left, -Top);
+                imageView = FitRotatedView(selection, area, toolbar.Bounds, 12, 0);
+            }
+            Invalidate();
+        }
+
         private void ResetSelection()
         {
             CloseTextInput();
@@ -1298,6 +1477,7 @@ namespace LittleCapture
             history.Clear();
             selectedMark = current = null;
             selection = Rectangle.Empty;
+            rotation = 0;
             UpdateTools();
             toolbar.Hide();
             Cursor = Cursors.Cross;
@@ -1313,13 +1493,13 @@ namespace LittleCapture
                 else { CloseTextInput(); UpdateTools(); Invalidate(); Focus(); }
                 return true;
             }
+            if (editing && keyData == (Keys.Control | Keys.S)) { Finish(true); return true; }
             if (textInput != null && textInput.Focused) return base.ProcessCmdKey(ref msg, keyData);
             if (textInput != null && keyData == Keys.Enter) { CommitText(); Focus(); return true; }
             if (editing && keyData == Keys.F2 && editTextButton.Enabled) { EditSelectedText(); return true; }
             if (keyData == (Keys.Control | Keys.Z)) { Undo(); return true; }
             if (editing && keyData == Keys.Delete && selectedMark != null) { DeleteSelected(); return true; }
             if (editing && (keyData == Keys.Enter || keyData == (Keys.Control | Keys.C))) { Finish(false); return true; }
-            if (editing && keyData == (Keys.Control | Keys.S)) { Finish(true); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
         }
         private Bitmap RenderSelection()
@@ -1331,6 +1511,7 @@ namespace LittleCapture
                 g.TranslateTransform(-selection.X, -selection.Y); g.SetClip(selection); g.SmoothingMode = SmoothingMode.AntiAlias;
                 foreach (var mark in marks) mark.Draw(g);
             }
+            if (rotation != 0) result.RotateFlip((RotateFlipType)rotation);
             return result;
         }
         private void PinSelection()
@@ -1344,12 +1525,12 @@ namespace LittleCapture
             {
                 CommitText();
                 image = RenderSelection();
-                if (editedPin != null) editedPin.UpdateAnnotations(marks, image);
+                if (editedPin != null) editedPin.UpdateAnnotations(marks, image, rotation);
                 else
                 {
                     var annotations = marks.ConvertAll(mark => new HistoryAnnotation(mark, selection.Location));
                     original = screen.Clone(selection, PixelFormat.Format32bppArgb);
-                    pin = new PinnedCapture(original, RectangleToScreen(ViewBounds(selection)), annotations, image);
+                    pin = new PinnedCapture(original, RectangleToScreen(SelectionView), annotations, image, rotation);
                     showPin(pin);
                 }
             }
@@ -1367,18 +1548,31 @@ namespace LittleCapture
             }
             Close();
         }
+        private static string ShowSaveDialog(IWin32Window owner)
+        {
+            using (var dialog = new SaveFileDialog
+            {
+                Title = "保存截图", Filter = "PNG 图片 (*.png)|*.png", DefaultExt = "png",
+                FileName = "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"),
+                AddExtension = true, OverwritePrompt = true, RestoreDirectory = true
+            })
+                return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.FileName : null;
+        }
+
         private void Finish(bool save)
         {
-            if (finishing || !editing) return; finishing = true; CommitText();
+            if (finishing || !editing) return;
+            finishing = true;
             try
             {
+                string path = save ? chooseSavePath(this) : null;
+                if (save && path == null) return;
+                CommitText();
                 using (var image = RenderSelection())
                 {
                     if (save)
                     {
-                        Directory.CreateDirectory(folder);
-                        string path = Path.Combine(folder, "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + "_" + Guid.NewGuid().ToString("N").Substring(0, 4) + ".png");
-                        using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write)) image.Save(stream, ImageFormat.Png);
+                        using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write)) image.Save(stream, ImageFormat.Png);
                         Close(); notify("截图已保存到：" + path);
                     }
                     else
@@ -1387,7 +1581,7 @@ namespace LittleCapture
                         string message = "已复制截图，可以按 Ctrl + V 粘贴。";
                         if (captureHistory != null)
                         {
-                            try { captureHistory.Add(screen, selection, marks, image); }
+                            try { captureHistory.Add(screen, selection, marks, image, rotation); }
                             catch (Exception) { message = "已复制截图，但历史记录未能保存。"; }
                         }
                         Close();
@@ -1395,7 +1589,8 @@ namespace LittleCapture
                     }
                 }
             }
-            catch (Exception ex) { finishing = false; MessageBox.Show(this, ex.Message + "\n请重试或取消截图。", save ? "截图保存失败" : "剪贴板暂不可用", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message + "\n请重试或取消截图。", save ? "截图保存失败" : "剪贴板暂不可用", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            finally { finishing = false; }
         }
         protected override void OnFormClosed(FormClosedEventArgs e)
         {

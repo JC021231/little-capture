@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -72,26 +73,33 @@ internal static class SmokeTests
         var view = new Rectangle(area.Left + 40, area.Bottom - 180, 180, 110);
         using (var pin = new PinnedCapture(original, view, new List<HistoryAnnotation> { new HistoryAnnotation(originalMark, Point.Empty) }))
         {
-            using (var overlay = new CaptureOverlay(pin.OpenOriginal(), view, Path.GetTempPath(), delegate { }, delegate { }))
+            using (var overlay = new CaptureOverlay(pin.OpenOriginal(), view, delegate { }, delegate { }))
             {
                 var marks = pin.OpenAnnotations();
                 overlay.EditPin(pin, marks);
                 pin.Show();
                 overlay.Show(pin);
                 var toolbar = (Panel)typeof(CaptureOverlay).GetField("toolbar", Flags).GetValue(overlay);
-                var viewBounds = (Rectangle)typeof(CaptureOverlay).GetMethod("ViewBounds", Flags)
-                    .Invoke(overlay, new object[] { new Rectangle(Point.Empty, original.Size) });
+                var selectionView = typeof(CaptureOverlay).GetProperty("SelectionView", Flags);
+                var viewBounds = (Rectangle)selectionView.GetValue(overlay, null);
+                Rectangle toolsOnScreen = overlay.RectangleToScreen(toolbar.Bounds);
                 Check(overlay.RectangleToScreen(viewBounds) == pin.ImageScreenBounds, "Pin editing preserves the exact displayed image bounds");
-                Check(toolbar.Visible && area.Contains(overlay.RectangleToScreen(toolbar.Bounds)), "Compact toolbar is visible and fits the working area");
+                Check(toolbar.Visible && area.Contains(toolsOnScreen), "Compact toolbar is visible and fits the working area");
                 Check(!overlay.Region.IsVisible(0, 0), "The space around a small screenshot and its toolbar stays uncovered");
                 marks[0].Text = "已修改";
                 Check(pin.OpenAnnotations()[0].Text == "原标注", "Draft edits do not change the pin");
                 bool hiddenBeforeRestore = false;
                 overlay.FormClosed += delegate { hiddenBeforeRestore = !overlay.Visible && overlay.Region != null; };
+                typeof(CaptureOverlay).GetMethod("RotateSelection", Flags).Invoke(overlay, null);
+                Check(overlay.RectangleToScreen(toolbar.Bounds) == toolsOnScreen, "Rotating an edited pin keeps the toolbar fixed on screen");
+                var rotatedView = (Rectangle)selectionView.GetValue(overlay, null);
+                Check(!rotatedView.IntersectsWith(toolbar.Bounds), "The rotated pin preview avoids the fixed toolbar");
                 var done = (Button)typeof(CaptureOverlay).GetField("pinButton", Flags).GetValue(overlay);
                 done.PerformClick();
                 Check(hiddenBeforeRestore, "Finishing hides the editor before restoring focus or removing its window region");
                 Check(pin.OpenAnnotations()[0].Text == "已修改", "Finishing applies edits to the same pin");
+                Check(pin.Rotation == 1 && pin.ImageScreenBounds.Size == new Size(view.Height, view.Width),
+                    "Finishing applies rotation to the existing pin: " + pin.Rotation + " / " + pin.ImageScreenBounds.Size);
                 using (var reopened = pin.OpenOriginal())
                     Check(reopened.Size == original.Size && reopened.GetPixel(35, 50) == original.GetPixel(35, 50),
                         "Re-editing keeps the original full-resolution pixels");
@@ -105,7 +113,7 @@ internal static class SmokeTests
         var location = Screen.PrimaryScreen.WorkingArea.Location + new Size(40, 40);
         var screen = new Bitmap(size.Width, size.Height);
         using (var graphics = Graphics.FromImage(screen)) graphics.Clear(Color.White);
-        using (var overlay = new CaptureOverlay(screen, new Rectangle(location, size), Path.GetTempPath(), delegate { }, delegate { }))
+        using (var overlay = new CaptureOverlay(screen, new Rectangle(location, size), delegate { }, delegate { }))
         {
             overlay.Show();
             const int GWL_EXSTYLE = -20, WS_EX_APPWINDOW = 0x00040000;
@@ -241,7 +249,8 @@ internal static class SmokeTests
                 var marks = entry.OpenAnnotations();
                 Check(marks.Count == 1 && marks[0].Start == new Point(60, 50) && marks[0].TextSize == 28 && marks[0].Color.ToArgb() == Color.Red.ToArgb(), "History restores crop-relative editable marks");
 
-                using (var overlay = new CaptureOverlay(entry.OpenOriginal(), new Rectangle(0, 0, 400, 300), root, delegate { }, delegate { }))
+                Check(entry.OpenRotation() == 0, "Unrotated history entries can be opened without rotation metadata");
+                using (var overlay = new CaptureOverlay(entry.OpenOriginal(), new Rectangle(0, 0, 400, 300), delegate { }, delegate { }))
                 {
                     overlay.RestoreHistory(marks);
                     var toView = typeof(CaptureOverlay).GetMethod("ViewPoint", Flags);
@@ -257,6 +266,19 @@ internal static class SmokeTests
                     typeof(CaptureOverlay).GetMethod("ProcessCmdKey", Flags).Invoke(overlay, new object[] { new Message(), Keys.Delete });
                     using (var cropped = (Bitmap)typeof(CaptureOverlay).GetMethod("RenderSelection", Flags).Invoke(overlay, null))
                         Check(cropped.Size == selection.Size && cropped.GetPixel(80, 62).ToArgb() == Color.White.ToArgb(), "Removing a history annotation restores original pixels at full resolution");
+                }
+
+                preview.RotateFlip(RotateFlipType.Rotate90FlipNone);
+                mark.TextRotation = 3;
+                history.Add(source, selection, new List<Mark> { mark }, preview, 1);
+                entry = history.List()[0];
+                using (var overlay = new CaptureOverlay(entry.OpenOriginal(), new Rectangle(0, 0, 400, 300), delegate { }, delegate { }))
+                {
+                    var rotatedMarks = entry.OpenAnnotations();
+                    overlay.RestoreHistory(rotatedMarks, entry.OpenRotation());
+                    using (var cropped = (Bitmap)typeof(CaptureOverlay).GetMethod("RenderSelection", Flags).Invoke(overlay, null))
+                        Check(cropped.Size == preview.Size && rotatedMarks[0].TextRotation == 3,
+                            "History restores the rotated image and the text orientation");
                 }
             }
 
@@ -284,7 +306,7 @@ internal static class SmokeTests
         using (var source = new Bitmap(160, 140))
         {
             for (int y = 0; y < source.Height; y++) for (int x = 0; x < source.Width; x++) source.SetPixel(x, y, Color.FromArgb(x, y, 80));
-            using (var overlay = new CaptureOverlay((Bitmap)source.Clone(), new Rectangle(-100, -50, 160, 140), Path.GetTempPath(), delegate { }, delegate { }))
+            using (var overlay = new CaptureOverlay((Bitmap)source.Clone(), new Rectangle(-100, -50, 160, 140), delegate { }, delegate { }))
             {
                 var selection = new Rectangle(30, 40, 100, 80);
                 typeof(CaptureOverlay).GetField("selection", Flags).SetValue(overlay, selection);
@@ -375,23 +397,15 @@ internal static class SmokeTests
             }
         }
         bool notified = false;
-        using (var cancelled = new CaptureOverlay(new Bitmap(80, 60), new Rectangle(0, 0, 80, 60), "unused", delegate { notified = true; }, delegate { }))
+        using (var cancelled = new CaptureOverlay(new Bitmap(80, 60), new Rectangle(0, 0, 80, 60), delegate { notified = true; }, delegate { }))
         {
             object[] args = { new Message(), Keys.Escape };
             bool handled = (bool)typeof(CaptureOverlay).GetMethod("ProcessCmdKey", Flags).Invoke(cancelled, args);
             Check(handled && cancelled.IsDisposed && !notified, "Escape must close without saving or copying");
         }
-        string exportDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "export");
-        using (var saved = new CaptureOverlay(new Bitmap(80, 60), new Rectangle(0, 0, 80, 60), exportDir, delegate { notified = true; }, delegate { }))
-        {
-            typeof(CaptureOverlay).GetField("selection", Flags).SetValue(saved, new Rectangle(5, 10, 30, 20));
-            typeof(CaptureOverlay).GetField("editing", Flags).SetValue(saved, true);
-            typeof(CaptureOverlay).GetMethod("Finish", Flags).Invoke(saved, new object[] { true });
-            Check(saved.IsDisposed && notified, "Save must close overlay and notify");
-            var files = Directory.GetFiles(exportDir, "*.png");
-            Check(files.Length > 0, "Save must write a PNG");
-            using (var png = new Bitmap(files[files.Length - 1])) Check(png.Size == new Size(30, 20), "Saved crop dimensions");
-        }
+        CheckRotationAndSave();
+        CheckTextColors();
+        CheckShapeColors();
         CheckPinDragRegions();
         CheckPinEditing();
         CheckSelectionDrag();
@@ -399,6 +413,181 @@ internal static class SmokeTests
         CheckPinDelete();
         CheckPinResize();
         CheckHistory();
-        Console.WriteLine("PASS: " + assertions + " assertions (crop, annotations, text editing, undo, PNG, pin controls and copy history)");
+        Console.WriteLine("PASS: " + assertions + " assertions (crop, annotations, text editing, colors, undo, rotation, PNG, pin controls and copy history)");
     }
+
+    private static void CheckRotationAndSave()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "LittleCapture-SaveTest-" + Guid.NewGuid().ToString("N") + ".png");
+        var overlayType = typeof(CaptureOverlay);
+        var source = new Bitmap(80, 60);
+        source.SetPixel(5, 10, Color.Red);
+        string notification = null;
+        int saveRequests = 0;
+        try
+        {
+            using (var overlay = new CaptureOverlay(source, Screen.PrimaryScreen.Bounds, message => notification = message,
+                delegate { }, chooseSavePath: owner => ++saveRequests == 1 ? null : path))
+            {
+                var selection = new Rectangle(5, 10, 30, 20);
+                overlayType.GetField("selection", Flags).SetValue(overlay, selection);
+                overlayType.GetField("editing", Flags).SetValue(overlay, true);
+                overlay.Show();
+                var toolbar = (Panel)overlayType.GetField("toolbar", Flags).GetValue(overlay);
+                overlayType.GetMethod("PositionToolbar", Flags).Invoke(overlay, null);
+                Rectangle toolbarBounds = toolbar.Bounds;
+                var rotate = toolbar.Controls.OfType<Button>().Single(button => button.Text == "旋转");
+                var save = toolbar.Controls.OfType<Button>().Single(button => button.Text == "保存");
+                var render = overlayType.GetMethod("RenderSelection", Flags);
+                var commands = overlayType.GetMethod("ProcessCmdKey", Flags);
+                var toView = overlayType.GetMethod("ViewPoint", Flags);
+                var toImage = overlayType.GetMethod("ImagePoint", Flags);
+                for (int i = 0; i < 4; i++)
+                {
+                    rotate.PerformClick();
+                    Check(toolbar.Bounds == toolbarBounds, "Rotating a selection keeps the toolbar fixed");
+                    Point display = (Point)toView.Invoke(overlay, new object[] { selection.Location });
+                    Check((Point)toImage.Invoke(overlay, new object[] { display }) == selection.Location,
+                        "Rotated preview maps annotation input back to the source pixel");
+                }
+                using (var png = (Bitmap)render.Invoke(overlay, null))
+                    Check(png.Size == selection.Size && png.GetPixel(0, 0).ToArgb() == Color.Red.ToArgb(),
+                        "Four toolbar rotations restore the original dimensions and pixels");
+                commands.Invoke(overlay, new object[] { new Message(), Keys.Control | Keys.Z });
+                Check(toolbar.Bounds == toolbarBounds, "Undoing rotation keeps the toolbar fixed");
+                using (var png = (Bitmap)render.Invoke(overlay, null))
+                    Check(png.Size == new Size(20, 30) && png.GetPixel(0, 29).ToArgb() == Color.Red.ToArgb(),
+                        "Undo goes back one quarter turn");
+                rotate.PerformClick();
+                rotate.PerformClick();
+                save.PerformClick();
+                Check(!overlay.IsDisposed && saveRequests == 1 && notification == null && !File.Exists(path),
+                    "Cancelling the save picker preserves the editor and produces no PNG");
+                commands.Invoke(overlay, new object[] { new Message(), Keys.Control | Keys.S });
+                Check(overlay.IsDisposed && saveRequests == 2 && notification.Contains(path), "Saving again uses the newly selected path");
+                using (var png = new Bitmap(path))
+                    Check(png.Size == new Size(20, 30) && png.GetPixel(19, 0).ToArgb() == Color.Red.ToArgb(),
+                        "Saved PNG has the clockwise-rotated crop");
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
+    private static void CheckShapeColors()
+    {
+        var overlayType = typeof(CaptureOverlay);
+        Rectangle desktop = Screen.PrimaryScreen.Bounds;
+        var selection = new Rectangle(40, 50, 240, 160);
+        var start = new MouseEventArgs(MouseButtons.Left, 1, 60, 70, 0);
+        var end = new MouseEventArgs(MouseButtons.Left, 1, 130, 140, 0);
+        var names = new Dictionary<Tool, string>
+        {
+            { Tool.Rectangle, "矩形" }, { Tool.Ellipse, "椭圆" }, { Tool.Arrow, "箭头" }
+        };
+        foreach (var shape in names)
+        {
+            var source = new Bitmap(desktop.Width, desktop.Height);
+            using (var graphics = Graphics.FromImage(source)) graphics.Clear(Color.White);
+            using (var overlay = new CaptureOverlay(source, desktop, delegate { }, delegate { }))
+            {
+                overlayType.GetField("selection", Flags).SetValue(overlay, selection);
+                overlayType.GetField("editing", Flags).SetValue(overlay, true);
+                overlay.Show();
+                overlayType.GetMethod("PositionToolbar", Flags).Invoke(overlay, null);
+                var toolbar = (Panel)overlayType.GetField("toolbar", Flags).GetValue(overlay);
+                var buttons = toolbar.Controls.OfType<Button>();
+                var blue = buttons.OfType<ColorDot>().Single(dot => dot.AccessibleName.EndsWith("雾蓝色"));
+                var red = buttons.OfType<ColorDot>().Single(dot => dot.AccessibleName.EndsWith("红色"));
+                var white = buttons.OfType<ColorDot>().Single(dot => dot.Ink == Color.White);
+                var down = overlayType.GetMethod("OnMouseDown", Flags);
+                var up = overlayType.GetMethod("OnMouseUp", Flags);
+                var marks = (List<Mark>)overlayType.GetField("marks", Flags).GetValue(overlay);
+                var shapeButton = buttons.Single(button => button.Text == shape.Value);
+
+                shapeButton.PerformClick();
+                blue.PerformClick();
+                down.Invoke(overlay, new object[] { start });
+                up.Invoke(overlay, new object[] { end });
+                Mark mark = marks.Single();
+                Check(mark.Tool == shape.Key && mark.Color == blue.Ink, shape.Key + " starts with the chosen ink");
+                white.PerformClick();
+                Check(mark.Color == blue.Ink, shape.Key + " keeps its color when only the drawing ink changes");
+
+                buttons.Single(button => button.Text == "选择").PerformClick();
+                var hit = new MouseEventArgs(MouseButtons.Left, 1, 95, shape.Key == Tool.Arrow ? 105 : 70, 0);
+                down.Invoke(overlay, new object[] { hit });
+                up.Invoke(overlay, new object[] { hit });
+                Check(blue.Selected, shape.Key + " shows the selected shape's color in the palette");
+                red.PerformClick();
+                Check(red.Selected && marks.Single() == mark && mark.Color == red.Ink, shape.Key + " can be recolored in place");
+                using (var rendered = (Bitmap)overlayType.GetMethod("RenderSelection", Flags).Invoke(overlay, null))
+                {
+                    Color pixel = rendered.GetPixel(hit.X - selection.X, hit.Y - selection.Y);
+                    Check(pixel.R > 200 && pixel.G < 100 && pixel.B < 100, shape.Key + " renders with the replacement ink");
+                }
+                red.PerformClick();
+                buttons.Single(button => button.Text == "撤销").PerformClick();
+                Check(blue.Selected && mark.Color == blue.Ink, shape.Key + " undo restores the previous ink");
+                shapeButton.PerformClick();
+                Check(white.Selected, shape.Key + " recoloring preserves the drawing ink");
+            }
+        }
+    }
+
+    private static void CheckTextColors()
+    {
+        var overlayType = typeof(CaptureOverlay);
+        Rectangle desktop = Screen.PrimaryScreen.Bounds;
+        using (var overlay = new CaptureOverlay(new Bitmap(desktop.Width, desktop.Height), desktop, delegate { }, delegate { }))
+        {
+            overlayType.GetField("selection", Flags).SetValue(overlay, new Rectangle(40, 50, 240, 160));
+            overlayType.GetField("editing", Flags).SetValue(overlay, true);
+            overlay.Show();
+            overlayType.GetMethod("PositionToolbar", Flags).Invoke(overlay, null);
+            var toolbar = (Panel)overlayType.GetField("toolbar", Flags).GetValue(overlay);
+            var buttons = toolbar.Controls.OfType<Button>();
+            var blue = buttons.OfType<ColorDot>().Single(dot => dot.AccessibleName.EndsWith("雾蓝色"));
+            var white = buttons.OfType<ColorDot>().Single(dot => dot.Ink == Color.White);
+            var red = buttons.OfType<ColorDot>().Single(dot => dot.AccessibleName.EndsWith("红色"));
+            var marks = (List<Mark>)overlayType.GetField("marks", Flags).GetValue(overlay);
+            var editorField = overlayType.GetField("textInput", Flags);
+            var down = overlayType.GetMethod("OnMouseDown", Flags);
+            var up = overlayType.GetMethod("OnMouseUp", Flags);
+            var commands = overlayType.GetMethod("ProcessCmdKey", Flags);
+            var commit = overlayType.GetMethod("CommitText", Flags);
+            buttons.Single(button => button.Text == "文字").PerformClick();
+            down.Invoke(overlay, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 60, 70, 0) });
+            var editor = (TextBox)editorField.GetValue(overlay);
+            editor.Text = "草稿";
+            editor.SelectionStart = 1;
+            white.PerformClick();
+            Check(editorField.GetValue(overlay) == editor && editor.Text == "草稿" && editor.SelectionStart == 1 &&
+                editor.ForeColor == white.Ink && editor.BackColor == Theme.Ink && white.Selected && marks.Count == 0,
+                "Changing a draft color previews it and keeps the draft and caret intact");
+            commit.Invoke(overlay, null);
+            Mark mark = marks.Single();
+            Check(mark.Color == white.Ink, "New text commits the previewed color");
+
+            buttons.Single(button => button.Text == "选择").PerformClick();
+            var click = new MouseEventArgs(MouseButtons.Left, 1, 67, 78, 0);
+            down.Invoke(overlay, new object[] { click });
+            up.Invoke(overlay, new object[] { click });
+            blue.PerformClick();
+            Check(mark.Color == blue.Ink && blue.Selected && marks.Single() == mark, "Palette recolors the selected text in place");
+            buttons.Single(button => button.Text == "撤销").PerformClick();
+            Check(mark.Color == white.Ink && white.Selected, "Undo restores the previous text color and palette indication");
+
+            commands.Invoke(overlay, new object[] { new Message(), Keys.F2 });
+            editor = (TextBox)editorField.GetValue(overlay);
+            red.PerformClick();
+            Check(editor.ForeColor == red.Ink && mark.Color == white.Ink, "Editing existing text previews color before commit");
+            commands.Invoke(overlay, new object[] { new Message(), Keys.Escape });
+            Check(editorField.GetValue(overlay) == null && mark.Color == white.Ink && white.Selected, "Cancel discards draft recoloring");
+            commands.Invoke(overlay, new object[] { new Message(), Keys.F2 });
+            red.PerformClick();
+            commit.Invoke(overlay, null);
+            Check(mark.Color == red.Ink && red.Selected && marks.Single() == mark, "Editing text commits color to the existing mark");
+        }
+    }
+
 }

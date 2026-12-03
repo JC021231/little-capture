@@ -16,16 +16,17 @@ internal static class RenderPreview
         Application.EnableVisualStyles();
         string output = args[0]; Directory.CreateDirectory(output);
         bool english = Array.IndexOf(args, "--english") >= 0;
-        using (var overlay = new CaptureOverlay(new Bitmap(1000, 600), new Rectangle(0, 0, 1000, 600), output, delegate { }, delegate { }))
+        using (var overlay = new CaptureOverlay(new Bitmap(1000, 600), new Rectangle(0, 0, 1000, 600), delegate { }, delegate { }))
         {
             typeof(CaptureOverlay).GetMethod("SetTool", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(overlay, new object[] { Tool.Text });
             var toolbar = (Panel)typeof(CaptureOverlay).GetField("toolbar", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(overlay);
             if (english) TranslateToolbar(toolbar);
-            int left = (1000 - toolbar.Width) / 2;
+            int canvasWidth = Math.Max(1000, toolbar.Width + 120);
+            int left = (canvasWidth - toolbar.Width) / 2;
             var toolbarBounds = new Rectangle(left, 234, toolbar.Width, toolbar.Height);
             string fontName = english ? "Segoe UI" : "Microsoft YaHei UI";
             using (var ui = new Bitmap(toolbar.Width, toolbar.Height))
-            using (var canvas = new Bitmap(1000, 530))
+            using (var canvas = new Bitmap(canvasWidth, 530))
             using (var g = Graphics.FromImage(canvas))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.FromArgb(241, 237, 228));
@@ -61,7 +62,7 @@ internal static class RenderPreview
         {
             { "选择", "Select" }, { "矩形", "Rectangle" }, { "椭圆", "Ellipse" },
             { "箭头", "Arrow" }, { "画笔", "Pen" }, { "文字", "Text" },
-            { "撤销", "Undo" }, { "钉住", "Pin" }, { "重新框选", "Reselect" },
+            { "撤销", "Undo" }, { "旋转", "Rotate" }, { "钉住", "Pin" }, { "重新框选", "Reselect" },
             { "字号", "Size" }, { "编辑文字", "Edit text" }, { "删除", "Delete" },
             { "取消", "Cancel" }, { "保存", "Save" }, { "复制", "Copy" }
         };

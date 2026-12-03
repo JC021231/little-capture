@@ -53,6 +53,7 @@ namespace LittleCapture
                 else if (name == "pen") { g.DrawPolygon(p, new[] { new Point(4, 16), new Point(16, 4), new Point(20, 8), new Point(8, 20), new Point(3, 21) }); g.DrawLine(p, 13, 7, 17, 11); }
                 else if (name == "text") { g.DrawLine(p, 4, 5, 20, 5); g.DrawLine(p, 12, 5, 12, 20); g.DrawLine(p, 8, 20, 16, 20); g.DrawLine(p, 4, 5, 4, 8); g.DrawLine(p, 20, 5, 20, 8); }
                 else if (name == "undo") { g.DrawLines(p, new[] { new Point(8, 4), new Point(3, 9), new Point(8, 14) }); g.DrawLine(p, 3, 9, 14, 9); g.DrawArc(p, 9, 9, 12, 12, -90, 180); g.DrawLine(p, 15, 21, 11, 21); }
+                else if (name == "rotate") { g.DrawArc(p, 4, 4, 16, 16, 0, 315); g.DrawLines(p, new[] { new Point(18, 2), new Point(18, 7), new Point(13, 7) }); }
                 else if (name == "save") { g.DrawLine(p, 12, 3, 12, 15); g.DrawLines(p, new[] { new Point(7, 10), new Point(12, 15), new Point(17, 10) }); g.DrawLines(p, new[] { new Point(4, 15), new Point(4, 21), new Point(20, 21), new Point(20, 15) }); }
                 else if (name == "check") g.DrawLines(p, new[] { new Point(4, 12), new Point(10, 18), new Point(20, 6) });
                 else if (name == "pin")
@@ -137,7 +138,7 @@ namespace LittleCapture
 
     internal sealed class ColorDot : Button
     {
-        internal Color Ink;
+        internal Color Ink { get; set; }
         internal bool Selected;
         private bool hover;
         internal ColorDot() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true); FlatStyle = FlatStyle.Flat; Cursor = Cursors.Hand; }

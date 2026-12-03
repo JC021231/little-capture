@@ -13,6 +13,8 @@ namespace LittleCapture
     public sealed class HistoryAnnotation
     {
         public int Tool, Argb, TextSize;
+        [System.ComponentModel.DefaultValue(0)]
+        public int TextRotation;
         public float Width;
         public Point Start, End;
         public Point[] Points;
@@ -23,6 +25,7 @@ namespace LittleCapture
             Tool = (int)mark.Tool;
             Argb = mark.Color.ToArgb();
             TextSize = mark.TextSize;
+            TextRotation = mark.TextRotation;
             Width = mark.Width;
             var offset = new Size(origin);
             Start = mark.Start - offset;
@@ -36,7 +39,7 @@ namespace LittleCapture
         internal Mark Restore()
         {
             return new Mark {
-                Tool = (Tool)Tool, Color = Color.FromArgb(Argb), TextSize = TextSize, Width = Width,
+                Tool = (Tool)Tool, Color = Color.FromArgb(Argb), TextSize = TextSize, TextRotation = TextRotation, Width = Width,
                 Start = Start, End = End, Points = new List<Point>(Points ?? new Point[0]), Text = Text
             };
         }
@@ -62,6 +65,14 @@ namespace LittleCapture
 
         internal Image OpenThumbnail() { return Image.FromFile(Path.Combine(path, "preview.png")); }
 
+        internal int OpenRotation()
+        {
+            string file = Path.Combine(path, "rotation.txt");
+            int rotation;
+            return File.Exists(file) && Int32.TryParse(File.ReadAllText(file), out rotation) &&
+                rotation >= 0 && rotation <= 3 ? rotation : 0;
+        }
+
         internal List<Mark> OpenAnnotations()
         {
             using (var stream = File.OpenRead(Path.Combine(path, "marks.xml")))
@@ -71,13 +82,15 @@ namespace LittleCapture
             }
         }
 
-        internal void Write(Bitmap source, Rectangle selection, List<Mark> marks, Bitmap composite)
+        internal void Write(Bitmap source, Rectangle selection, List<Mark> marks, Bitmap composite, int rotation)
         {
             Directory.CreateDirectory(path);
             using (var original = source.Clone(selection, PixelFormat.Format32bppArgb))
                 original.Save(Path.Combine(path, "original.png"), ImageFormat.Png);
             using (var stream = File.Create(Path.Combine(path, "marks.xml")))
                 Annotations.Serialize(stream, marks.ConvertAll(mark => new HistoryAnnotation(mark, selection.Location)).ToArray());
+            if (rotation != 0)
+                File.WriteAllText(Path.Combine(path, "rotation.txt"), rotation.ToString(CultureInfo.InvariantCulture));
             using (var thumbnail = new Bitmap(ThumbnailSize.Width, ThumbnailSize.Height))
             using (var g = Graphics.FromImage(thumbnail))
             {
@@ -135,7 +148,7 @@ namespace LittleCapture
             return entries;
         }
 
-        internal void Add(Bitmap source, Rectangle selection, List<Mark> marks, Bitmap composite)
+        internal void Add(Bitmap source, Rectangle selection, List<Mark> marks, Bitmap composite, int rotation = 0)
         {
             DateTime now = DateTime.UtcNow;
             string[] paths = ListPaths();
@@ -146,7 +159,7 @@ namespace LittleCapture
             string staging = Path.Combine(root, name + ".tmp");
             try
             {
-                new CaptureHistoryEntry(staging, now).Write(source, selection, marks, composite);
+                new CaptureHistoryEntry(staging, now).Write(source, selection, marks, composite, rotation);
                 Directory.Move(staging, Path.Combine(root, name));
             }
             finally { RemoveEntry(staging); }
@@ -160,6 +173,7 @@ namespace LittleCapture
             {
                 File.Delete(Path.Combine(path, "original.png"));
                 File.Delete(Path.Combine(path, "marks.xml"));
+                File.Delete(Path.Combine(path, "rotation.txt"));
                 File.Delete(Path.Combine(path, "preview.png"));
                 Directory.Delete(path);
             }
